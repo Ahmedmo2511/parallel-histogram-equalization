@@ -1,0 +1,26 @@
+# Local builds and test runs
+*.obj
+*.o
+*.exe
+*.pdb
+/seq
+/omp
+/mpi
+/out*.png
+/out*.pgm
+__pycache__/
+.venv/
+.vs/
+.env
+
+# Regenerate with python scripts/inputs.py
+/images/camera_4096.pgm
+/images/camera_8000.pgm
+/images/coffee_4096.pgm
+
+# The submitted PDF lives alongside its LaTeX source in report/
+/HPC_Project4_Report.pdf
+/report/*.aux
+/report/*.log
+/report/*.out
+/report/*.synctex.gz

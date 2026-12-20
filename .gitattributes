@@ -1,0 +1,6 @@
+* text=auto
+*.pgm binary
+*.png binary
+*.pdf binary
+*.cmd text eol=crlf
+Makefile text eol=lf

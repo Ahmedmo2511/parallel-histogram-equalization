@@ -1,0 +1,6 @@
+mpiexec -n 8 ./mpi.exe --test
+8 5 11 13
+18 18 20 5
+8 1 5 8
+13 11 15 18
+PASS

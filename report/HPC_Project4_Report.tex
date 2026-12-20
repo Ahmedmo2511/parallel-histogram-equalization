@@ -1,0 +1,585 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=22mm,top=23mm,bottom=22mm,headheight=15pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,amsmath,amssymb,booktabs,graphicx,xcolor,listings,fancyhdr,caption,microtype,titlesec,float,array}
+
+\definecolor{asunavy}{HTML}{003B5C}
+\definecolor{asublue}{HTML}{1E6B9B}
+\definecolor{codebg}{HTML}{F6F7F9}
+\definecolor{rulegray}{HTML}{CBD2D9}
+\definecolor{muted}{HTML}{4A5568}
+
+\usepackage[
+  colorlinks=true,
+  linkcolor=asunavy,
+  urlcolor=asublue,
+  citecolor=asunavy,
+  pdfauthor={Abdelrhman Mohammed Mahmoud, Nagy Ahmed Nagy, Ahmed Mostafa, Abdelrhman Mohamed Bahig, Malek Wael Mohamed Hosny Abdelfattah},
+  pdftitle={Parallel Histogram Equalization of Grayscale Images}
+]{hyperref}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{muted}High Performance Computing -- Project \#4}
+\fancyhead[R]{\small\color{muted}Fall 2026}
+\fancyfoot[L]{\small\color{muted}Ain Shams University -- Faculty of Engineering}
+\fancyfoot[R]{\small\color{asunavy}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.2pt}
+
+\titleformat{\section}
+  {\Large\bfseries\color{asunavy}}
+  {\thesection.}{0.5em}{}
+  [\vspace{-0.4em}\color{rulegray}\rule{\linewidth}{0.6pt}]
+\titleformat{\subsection}
+  {\large\bfseries\color{asublue}}
+  {\thesubsection}{0.5em}{}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\linespread{1.05}
+\renewcommand{\arraystretch}{1.12}
+
+\captionsetup{
+  font=small,
+  labelfont={bf,color=asunavy},
+  labelsep=period,
+  skip=6pt
+}
+
+\lstset{
+  language=C++,
+  basicstyle=\ttfamily\small,
+  keywordstyle=\bfseries\color{asunavy},
+  commentstyle=\itshape\color{muted},
+  backgroundcolor=\color{codebg},
+  showstringspaces=false,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  rulecolor=\color{rulegray},
+  framerule=0.5pt,
+  framesep=5pt,
+  xleftmargin=4pt,
+  xrightmargin=4pt,
+  aboveskip=8pt,
+  belowskip=8pt
+}
+
+\newcommand{\sizes}{256 & 1024 & 2048 & 4096 & 8000}
+\newcommand{\dsets}{Moon & Astronaut & Hubble & Coffee & Camera 8K}
+\makeatletter
+\let\readrows\@@input
+\makeatother
+
+\begin{document}
+
+% ==================== COVER PAGE ====================
+\pagenumbering{gobble}
+\begin{titlepage}
+\centering
+\vspace*{2mm}
+\includegraphics[width=0.33\linewidth]{figures/asu_eng_logo.png}\par
+\vspace{5mm}
+
+{\large\bfseries\color{asunavy} AIN SHAMS UNIVERSITY\par}
+\vspace{1mm}
+{\large\color{asunavy} Faculty of Engineering\par}
+\vspace{2mm}
+{\normalsize\color{muted} High Performance Computing -- Fall 2026\par}
+
+\vspace{8mm}
+{\color{asunavy}\rule{\linewidth}{1.2pt}\par}
+\vspace{5mm}
+{\large\bfseries\color{asublue} Project \#4\par}
+\vspace{2.5mm}
+{\LARGE\bfseries\color{asunavy} Parallel Histogram Equalization\\of Grayscale Images\par}
+\vspace{2.5mm}
+{\normalsize\color{muted} Sequential, OpenMP, and MPI Implementation and Performance Comparison\par}
+\vspace{5mm}
+{\color{asunavy}\rule{\linewidth}{1.2pt}\par}
+
+\vspace{10mm}
+{\normalsize\bfseries\color{asunavy} Submitted By\par}
+\vspace{3mm}
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{0.68\linewidth} >{\raggedleft\arraybackslash}p{0.22\linewidth} @{}}
+\toprule
+\textbf{Student Name} & \textbf{Student ID} \\
+\midrule
+Abdelrhman Mohammed Mahmoud & 23P0370 \\
+Nagy Ahmed Nagy & 23P0365 \\
+Ahmed Mostafa & 23P0375 \\
+Abdelrhman Mohamed Bahig & 23P0390 \\
+Malek Wael Mohamed Hosny Abdelfattah & 23P0063 \\
+\bottomrule
+\end{tabular}
+
+\vfill
+{\small\color{muted}
+Implementation: C++17 (Sequential, OpenMP, and MPI) \\[2pt]
+Submission Date: December 18, 2026
+\par}
+\end{titlepage}
+\clearpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+% ==================== SECTION 1 ====================
+\section{Introduction and Problem Formulation}
+
+Histogram equalization is a point-processing technique used to improve the global contrast of grayscale images. When an image has low contrast, most pixel intensities are concentrated within a narrow portion of the $[0, 255]$ range. Histogram equalization redistributes those intensities across the full available range so that fine visual details become easier to distinguish.
+
+From a parallel computing perspective, histogram equalization combines two data-parallel image passes with a global synchronization step:
+\begin{enumerate}
+  \item \textbf{Histogram computation:} Count the frequency of each gray level across the image.
+  \item \textbf{Global CDF and lookup table (LUT):} Compute the cumulative distribution function from the complete image histogram and derive a single global intensity mapping.
+  \item \textbf{Pixel remapping:} Replace each pixel with its mapped intensity using the lookup table.
+\end{enumerate}
+
+Although pixels can be divided across threads or processes for counting and remapping, all workers must agree on a single global histogram before remapping. Equalizing chunks independently with local histograms would map the same gray value to different intensities across image strips, introducing visible seams.
+
+\subsection{Mathematical Formulation}
+
+For an image of width $W$ and height $H$ containing $N = W \times H$ pixels, let $h_k$ denote the number of pixels having gray level $k \in \{0, 1, \dots, 255\}$. The normalized probability $p_k$ and cumulative distribution function $F_k$ are:
+\[
+  p_k = \frac{h_k}{N}, \qquad
+  F_k = \sum_{j=0}^{k} p_j = \frac{\sum_{j=0}^{k} h_j}{N}.
+\]
+When mapping into $L$ output levels indexed from $0$ to $M = L - 1$, the transformed intensity $T_k$ is:
+\[
+  T_k = \left\lfloor M \cdot F_k \right\rfloor.
+\]
+For standard 8-bit grayscale images, $L = 256$ and $M = 255$. Following the project specification directly, we do not subtract the minimum nonzero CDF value; consequently, a uniform constant image maps all pixels to $M$.
+
+\subsection{Worked Handout Example}
+
+To validate the formula before benchmarking, we verified our implementation against the $4 \times 4$ example given on page 7 of the project handout, which scales intensities to a maximum of $M = 20$ ($L = 21$ zero-based levels). Table~\ref{tab:handout} lists the counts, probabilities, cumulative probabilities, and floored output levels for all occupied bins.
+
+\begin{table}[H]
+\centering
+\caption{Verification table for the $4 \times 4$ handout example ($N = 16$, $M = 20$).}
+\label{tab:handout}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrrrr@{}}
+\toprule
+Intensity $k$ & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8 \\
+\midrule
+Count $h_k$ & 1 & 3 & 3 & 2 & 2 & 1 & 3 & 1 \\
+$p_k$ & $1/16$ & $3/16$ & $3/16$ & $2/16$ & $2/16$ & $1/16$ & $3/16$ & $1/16$ \\
+$F_k$ & $1/16$ & $4/16$ & $7/16$ & $9/16$ & $11/16$ & $12/16$ & $15/16$ & $16/16$ \\
+$20 F_k$ & 1.25 & 5.00 & 8.75 & 11.25 & 13.75 & 15.00 & 18.75 & 20.00 \\
+$T_k = \lfloor 20 F_k \rfloor$ & 1 & 5 & 8 & 11 & 13 & 15 & 18 & 20 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+For example, $7$ out of $16$ pixels have intensity $\le 3$, giving $\lfloor 20 \times 7/16 \rfloor = \lfloor 8.75 \rfloor = 8$. Applying $T_k$ to every entry transforms the input matrix as:
+\[
+\begin{bmatrix}
+  3 & 2 & 4 & 5 \\
+  7 & 7 & 8 & 2 \\
+  3 & 1 & 2 & 3 \\
+  5 & 4 & 6 & 7
+\end{bmatrix}
+\quad\longrightarrow\quad
+\begin{bmatrix}
+  8 & 5 & 11 & 13 \\
+  18 & 18 & 20 & 5 \\
+  8 & 1 & 5 & 8 \\
+  13 & 11 & 15 & 18
+\end{bmatrix}.
+\]
+All three executables support a \texttt{-{}-test} mode that runs this $4 \times 4$ matrix through the exact same computational pipeline used for full images and checks every output element against the expected result.
+
+% ==================== SECTION 2 ====================
+\section{Implementation}
+
+All three versions (Sequential, OpenMP, and MPI) are implemented in C++17 and share common image I/O and lookup-table utilities (\texttt{src/common.hpp} and \texttt{src/io.cpp}). Image decoding and PNG output use the lightweight single-header \texttt{stb\_image} and \texttt{stb\_image\_write} libraries, while binary PGM (\texttt{P5}) files are written directly via C++ file streams. Any input image (PGM, PNG, or JPEG, including RGB inputs) is decoded to a single 8-bit grayscale channel stored as a contiguous array of $N = W \times H$ unsigned bytes. Both image dimensions and the number of threads or MPI processes are determined dynamically at runtime.
+
+\subsection{Sequential Implementation}
+
+The sequential program (\texttt{src/seq.cpp}) serves as the accuracy baseline and reference timing benchmark:
+\begin{lstlisting}
+const Hist hist = count_pixels(a, n);
+const Table lut = make_table(hist, n, levels);
+remap(a, n, lut);
+\end{lstlisting}
+First, \texttt{count\_pixels} scans all $N$ pixels and accumulates frequencies into a 256-entry array of 64-bit unsigned counters (\texttt{uint64\_t}). Next, \texttt{make\_table} computes the lookup table:
+\begin{samepage}
+\begin{lstlisting}
+Count prefix = 0;
+for (int k = 0; k < bins; ++k) {
+    prefix += hist[k];
+    lut[k] = Byte((prefix * (levels - 1)) / n);
+}
+\end{lstlisting}
+\end{samepage}
+Multiplying \texttt{prefix * (levels - 1)} before dividing by \texttt{n} in 64-bit unsigned integer arithmetic avoids floating-point rounding drift and computes the exact floor $\lfloor (L - 1) F_k \rfloor$. Finally, \texttt{remap} updates pixels in place (\texttt{a[i] = lut[a[i]]}), avoiding the memory overhead of allocating a second full-image buffer. The overall time complexity is $O(N + 256)$.
+
+\subsection{OpenMP Implementation (Shared Memory)}
+
+In the shared-memory OpenMP version (\texttt{src/omp.cpp}), incrementing a single shared histogram array directly from multiple threads would cause race conditions, while atomic increments suffer heavy contention when many pixels share similar intensities.
+
+To eliminate both race conditions and false sharing, each thread accumulates counts into its own private 256-bin histogram wrapped in a 64-byte cache-line-aligned structure (\texttt{struct alignas(64) PrivateBins \{ Hist h; \};}). All three computation phases execute inside a single \texttt{\#pragma omp parallel} region to minimize thread-creation overhead:
+\begin{lstlisting}
+auto& mine = part[omp_get_thread_num()].h;
+#pragma omp for schedule(runtime)
+for (std::size_t i = 0; i < n; ++i) ++mine[a[i]];
+
+#pragma omp for schedule(static)
+for (int k = 0; k < bins; ++k) {
+    Count sum = 0;
+    for (int t = 0; t < omp_get_num_threads(); ++t)
+        sum += part[t].h[k];
+    global[k] = sum;
+}
+#pragma omp single
+{
+    team = omp_get_num_threads();
+    lut = make_table(global, n, levels);
+}
+#pragma omp for schedule(runtime)
+for (std::size_t i = 0; i < n; ++i) a[i] = lut[a[i]];
+\end{lstlisting}
+
+The implicit barrier at the end of the counting loop ensures all thread-local histograms are complete before reduction. During the merge loop, each thread computes the total for its assigned subset of the 256 bins ($256p$ additions total for $p$ threads). Because the CDF scan has only 256 dependent steps, computing \texttt{lut} inside an \texttt{omp single} block avoids unnecessary synchronization overhead; its implicit exit barrier guarantees that the completed table is visible to every thread before the final parallel remapping pass. The counting and remapping loops use \texttt{schedule(runtime)} so static and dynamic scheduling policies can be configured via \texttt{OMP\_SCHEDULE} without recompiling.
+
+\clearpage
+\subsection{MPI Implementation (Distributed Memory)}
+
+In the distributed-memory MPI version (\texttt{src/mpi.cpp}), rank~0 loads the input image and broadcasts its width and height to all ranks using \texttt{MPI\_Bcast}. Every process then computes an identical row-wise partition of the image. When the image height $H$ is not evenly divisible by the number of processes $p$, the first $H \bmod p$ ranks receive one extra row:
+
+\begin{samepage}
+\begin{lstlisting}
+int pos = 0;
+for (int r = 0; r < p; ++r) {
+    int rows = h / p + (r < h % p);
+    counts[r] = rows * w;
+    offsets[r] = pos;
+    pos += counts[r];
+}
+\end{lstlisting}
+\end{samepage}
+For instance, on the $2048 \times 1537$ test image with $p = 8$ processes, rank~0 receives $193$ rows ($395{,}264$ pixels) and ranks~1 through~7 receive $192$ rows each ($393{,}216$ pixels), covering all $3{,}147{,}776$ pixels exactly. When $p > H$ (such as running the $4 \times 4$ test matrix on 8 ranks), surplus ranks receive zero rows and participate in collectives with all-zero histograms.
+
+Next, \texttt{MPI\_Scatterv} distributes the pixel strips from rank~0 to all processes. Rank~0 passes \texttt{MPI\_IN\_PLACE} as its receive buffer because its rows already sit at the start of the loaded image buffer, avoiding a redundant local copy. Each process counts its local pixels, reduces the 256-bin histogram globally via \texttt{MPI\_Allreduce}, builds the identical lookup table using the full image pixel count $W \times H$, and remaps its local strip:
+\begin{lstlisting}
+Hist local = count_pixels(chunk, n), global{};
+MPI_Allreduce(local.data(), global.data(), bins, MPI_UINT64_T,
+              MPI_SUM, comm);
+auto lut = make_table(global, Count(w) * h, opt.levels);
+remap(chunk, n, lut);
+\end{lstlisting}
+Finally, \texttt{MPI\_Gatherv} collects the equalized rows back to rank~0 (again using \texttt{MPI\_IN\_PLACE} on rank~0), and rank~0 writes the output image to disk.
+
+% ==================== SECTION 3 ====================
+\section{Verification and Visual Input/Output Results}
+
+\subsection{Correctness Verification}
+
+We verified correctness at three levels:
+\begin{itemize}
+  \item \textbf{Handout $4 \times 4$ matrix:} Executed \texttt{-{}-test} using the sequential program, OpenMP with 4 threads, and MPI with 3 processes (uneven row split: 2, 1, 1 rows) and 8 processes (4 active ranks and 4 empty ranks). Every run produced the exact target matrix and passed.
+  \item \textbf{Edge cases:} Verified a single-pixel image ($1 \times 1$), a constant-intensity row ($1 \times 7$), and a linear ramp quantized to 17 output levels across all three implementations.
+  \item \textbf{Byte-for-byte output equivalence:} Every OpenMP and MPI output image across all worker counts and input sizes was verified to match the sequential output byte-for-byte and confirmed against a NumPy reference calculation.
+\end{itemize}
+
+\begin{lstlisting}[language={},basicstyle=\ttfamily\small]
+mpiexec -n 8 ./mpi.exe --test
+8 5 11 13
+18 18 20 5
+8 1 5 8
+13 11 15 18
+PASS
+\end{lstlisting}
+
+\subsection{Input and Output Image Comparison}
+
+Figures~\ref{fig:moon}--\ref{fig:coffee} show the visual results and intensity histograms across four distinct datasets representing different contrast profiles and resolutions: a low-contrast lunar surface, a grayscale portrait decoded from RGB PNG, a heavily dark-skewed Hubble Deep Field image, and a broad-gamut natural photograph.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.80\linewidth]{figures/moon.pdf}
+\caption{Moon surface ($512 \times 512$): input vs.\ equalized output and intensity histograms.}
+\label{fig:moon}
+\end{figure}
+
+In the lunar surface image (Figure~\ref{fig:moon}), the original intensities are tightly clustered in the mid-gray region, with the 5th and 95th percentiles located at 96 and 123. After equalization, the 5th and 95th percentiles expand to 12 and 243, revealing crater edges and surface features that were barely visible before. Because adjacent sparse bins round to the same output level while heavily populated bins create wider gaps, the number of distinct gray levels decreases from 178 to 50 even as global contrast improves substantially.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.80\linewidth]{figures/astronaut.pdf}
+\caption{Portrait photograph ($512 \times 512$, converted from RGB PNG to grayscale): input vs.\ equalized output and intensity histograms.}
+\label{fig:astronaut}
+\end{figure}
+
+In the portrait photograph (Figure~\ref{fig:astronaut}), the input contains $29{,}404$ pure black pixels ($k = 0$) out of $262{,}144$ total pixels. Under the standard CDF formula without minimum-CDF subtraction, the first spike maps to $\lfloor 255 \times 29404 / 262144 \rfloor = 28$, visibly lifting the dark background. Because a lookup table must map identical input intensities to the same output value, discrete equalization spreads peaks out without splitting a single large bin.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.80\linewidth]{figures/hubble.pdf}
+\caption{Hubble Deep Field ($2048 \times 1785$): input vs.\ equalized output and intensity histograms.}
+\label{fig:hubble}
+\end{figure}
+
+The Hubble Deep Field dataset (Figure~\ref{fig:hubble}) is strongly skewed toward dark intensities: 95\% of its $3.66$ million pixels lie at or below gray level 51 (5th--95th percentiles: $7$ to $51$). Equalization stretches that narrow dark band across $[16, 242]$ (compressing 256 levels into 50 active levels), bringing faint background galaxies and dust structures clearly into view.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.80\linewidth]{figures/coffee.pdf}
+\caption{Coffee scene ($4096 \times 2731$): input vs.\ equalized output and intensity histograms.}
+\label{fig:coffee}
+\end{figure}
+
+By contrast, the $11.19$-megapixel Coffee dataset (Figure~\ref{fig:coffee}) already spans a broad intensity range (5th--95th percentiles: $13$ to $204$). Equalization produces a more uniform histogram across $[14, 242]$ while preserving 181 distinct gray levels, deepening shadow contrast and brightening specular highlights without harsh quantization.
+
+% ==================== SECTION 4 ====================
+\section{Experimental Setup}
+
+All benchmarks were executed on a Windows 11 Pro machine equipped with an Intel Core i7-11800H processor (2.30~GHz, 8 physical cores, 16 logical threads) and 16~GB of RAM. The C++17 programs were compiled in 64-bit release mode using MSVC (\texttt{/O2} with \texttt{/openmp:llvm} for OpenMP), and the MPI executable was built and launched with Microsoft MPI 10.1.
+
+To evaluate both \textbf{dataset diversity} (different visual scenes, formats, row divisibility, and histogram shapes) and \textbf{problem-size scaling} on a single fixed scene, we benchmarked five distinct datasets spanning nine test images (Table~\ref{tab:datasets}):
+
+\begin{table}[H]
+\centering
+\caption{Summary of test datasets and image sizes evaluated across Sequential, OpenMP, and MPI.}
+\label{tab:datasets}
+\footnotesize
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}p{3.8cm} r l >{\raggedright\arraybackslash}p{4.5cm} @{}}
+\toprule
+Dataset & Resolution(s) & Pixels & Format & Histogram Profile \\
+\midrule
+Moon surface & $512 \times 512$ & 0.26M & PGM & Narrow mid-gray peak (96--123) \\
+Astronaut portrait & $512 \times 512$ & 0.26M & RGB PNG & High-contrast, large black spike \\
+Hubble Deep Field & $2048 \times 1785$ & 3.66M & PGM & Dark-skewed (7--51), uneven rows \\
+Coffee scene & $4096 \times 2731$ & 11.19M & PGM & Wide gamut (13--204), uneven rows \\
+Camera (5 sizes) & $256^2$, $1024^2$, $2048 \times 1537$, $4096^2$, $8000^2$ & 0.07M--64M & PGM & Outdoor scene, resolution scaling \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Every dataset was tested with Sequential ($p = 1$), OpenMP with $p \in \{1, 2, 4, 8, 16\}$ threads, and MPI with $p \in \{1, 2, 4, 8, 16\}$ processes. Wall-clock times were recorded using high-resolution wall timers (\texttt{std::chrono::steady\_clock} / \texttt{omp\_get\_wtime()} for Sequential and OpenMP, and \texttt{MPI\_Wtime()} on rank~0 after an initial \texttt{MPI\_Barrier} for MPI). We measured two intervals separately:
+\begin{itemize}\setlength{\itemsep}{2pt}
+  \item \textbf{Processing (kernel) time:} From after image decoding until immediately before writing the output file. For MPI, this includes \texttt{MPI\_Bcast}, layout computation, \texttt{MPI\_Scatterv}, local histogramming, \texttt{MPI\_Allreduce}, LUT construction, local remapping, and \texttt{MPI\_Gatherv}.
+  \item \textbf{Total time:} End-to-end time from opening the input file to closing the output file (excluding process launch and \texttt{MPI\_Init}/\texttt{MPI\_Finalize}).
+\end{itemize}
+Each configuration ran 1 warm-up repetition followed by 9 timed repetitions, totaling \textbf{936 timed trials} across all datasets and worker counts, with every parallel output verified byte-for-byte against the sequential baseline. Reported values use medians to limit sensitivity to background OS jitter.
+
+% ==================== SECTION 5 ====================
+\section{Performance Analysis and Comparison}
+
+\subsection{Multi-Dataset Comparison Across Worker Counts}
+
+Tables~\ref{tab:ds_kernel}, \ref{tab:ds_speedup}, and~\ref{tab:ds_total} compare Sequential, OpenMP, and MPI across all five distinct datasets and all five worker counts ($p = 1, 2, 4, 8, 16$). Figure~\ref{fig:datasets_cmp} summarizes the resulting processing speedups.
+
+\begin{table}[H]
+\centering
+\caption{Median processing time (ms) across all five distinct datasets and worker counts.}
+\label{tab:ds_kernel}
+\small
+\renewcommand{\arraystretch}{1.04}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+Version & Workers & \dsets \\
+\midrule
+\readrows{figures/datasets_kernel.tex}
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Processing speedup ($S_p = T_{\text{seq}}/T_p$) across all five distinct datasets.}
+\label{tab:ds_speedup}
+\small
+\renewcommand{\arraystretch}{1.04}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+Version & Workers & \dsets \\
+\midrule
+\readrows{figures/datasets_speedup.tex}
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\linewidth]{figures/datasets_cmp.pdf}
+\caption{Processing speedup across all five datasets (left) and worker-count scaling on the three largest distinct datasets (right) for OpenMP and MPI.}
+\label{fig:datasets_cmp}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Median total end-to-end time including file I/O (ms) across all five distinct datasets.}
+\label{tab:ds_total}
+\small
+\renewcommand{\arraystretch}{1.04}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+Version & Workers & \dsets \\
+\midrule
+\readrows{figures/datasets_total.tex}
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Across all five datasets, parallel behavior follows a consistent pattern determined primarily by pixel count and I/O format rather than scene content:
+\begin{itemize}\setlength{\itemsep}{2pt}
+  \item \textbf{Small datasets (\texttt{Moon} and \texttt{Astronaut}, 0.26M pixels):} Sequential processing completes in $\approx 0.21\text{--}0.23\text{ ms}$. OpenMP achieves $2.86\times$ on Moon at 8 threads ($0.080\text{ ms}$) and $1.76\times$ on Astronaut at 4 threads ($0.122\text{ ms}$), while 16 threads introduces thread-management overhead. MPI reaches at most $1.10\times$ (Moon, 4 ranks) and slows sharply at 16 ranks ($2.09\text{--}5.10\text{ ms}$) because collective synchronization dominates such a short computation. In total time (Table~\ref{tab:ds_total}), PNG decoding and RGB conversion on \texttt{astronaut.png} take $\approx 5.8\text{--}7.1\text{ ms}$ regardless of worker count, whereas raw PGM reads on \texttt{moon.pgm} take $\approx 0.3\text{ ms}$ (with total time dominated by OS file-write cache latency).
+  \item \textbf{Medium-to-large datasets (\texttt{Hubble} 3.66M px, \texttt{Coffee} 11.19M px, \texttt{Camera 8K} 64.00M px):} OpenMP scales monotonically across worker counts on every large dataset, reaching $4.56\times$ on Hubble ($0.613\text{ ms}$), $5.10\times$ on Coffee ($1.984\text{ ms}$), and $6.00\times$ on Camera 8K ($17.556\text{ ms}$) at 16 threads. Notably, even though Hubble's dark-skewed histogram concentrates 95\% of increments in bins 0--51 while Coffee spreads across all 256 bins, thread-local histograms completely eliminate bin contention so both datasets scale smoothly. MPI delivers consistent $1.78\times\text{--}1.84\times$ peak processing speedups on all three large datasets (4 ranks on Hubble at $1.526\text{ ms}$, 16 ranks on Coffee at $5.684\text{ ms}$, and 8 ranks on Camera 8K at $57.184\text{ ms}$), capped by scatter/gather pixel transfer overhead.
+\end{itemize}
+
+\subsection{Resolution Scaling Study (Camera Dataset)}
+
+To isolate the effect of problem size independently of scene content and file format, Tables~\ref{tab:kernel} and~\ref{tab:total} report the median processing and total times across the five resized \texttt{Camera} images ($256^2$ through $8000^2$, using static scheduling for OpenMP). Figure~\ref{fig:times} compares Sequential, OpenMP ($p = 8$), and MPI ($p = 8$) on logarithmic scales.
+
+\begin{table}[H]
+\centering
+\caption{Median processing time (ms) by image width. MPI values include collective communication.}
+\label{tab:kernel}
+\small
+\renewcommand{\arraystretch}{1.05}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+Version & Workers & \sizes \\
+\midrule
+\readrows{figures/kernel.tex}
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Median total end-to-end time including file read and write (ms) by image width.}
+\label{tab:total}
+\small
+\renewcommand{\arraystretch}{1.05}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+Version & Workers & \sizes \\
+\midrule
+\readrows{figures/total.tex}
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{figures/times.pdf}
+\caption{Processing time (left) and total read-to-write time (right) for Sequential, OpenMP ($p=8$), and MPI ($p=8$) across all five image widths.}
+\label{fig:times}
+\end{figure}
+
+For small images ($256 \times 256$), sequential processing takes only $0.058\text{ ms}$ ($57.6\,\mu\text{s}$), so thread synchronization and MPI process communication outweigh any parallel benefit ($0.059\text{ ms}$ for 8 OpenMP threads and $0.178\text{ ms}$ for 8 MPI ranks). Furthermore, file I/O takes roughly $6\text{--}7\text{ ms}$, dominating total runtime up to $2048 \times 1537$. As image size grows to $4096 \times 4096$ and $8000 \times 8000$ ($64$ million pixels), the parallel computation advantage becomes pronounced: OpenMP reduces processing time from $105.276\text{ ms}$ sequentially to $21.814\text{ ms}$ at 8 threads and $17.556\text{ ms}$ at 16 threads, while MPI reduces it to $57.184\text{ ms}$ at 8 processes.
+
+\subsection{Speedup and Parallel Efficiency (Camera Dataset)}
+
+Speedup and parallel efficiency are computed relative to the standalone sequential baseline using unrounded medians:
+\[
+  S_p = \frac{T_{\text{seq}}}{T_p}, \qquad E_p = \frac{S_p}{p} \times 100\%.
+\]
+Figure~\ref{fig:scaling} plots processing speedup and efficiency for the $2048 \times 1537$ and $8000 \times 8000$ images, and Table~\ref{tab:speed} details both processing and total scaling on the $8000 \times 8000$ workload.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.90\linewidth]{figures/scaling.pdf}
+\caption{Processing speedup (left) and parallel efficiency (right) for OpenMP and MPI on the $2048 \times 1537$ and $8000 \times 8000$ images.}
+\label{fig:scaling}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Speedup, efficiency, and median I/O time on the $8000 \times 8000$ image.}
+\label{tab:speed}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+& & \multicolumn{2}{c}{Processing} & \multicolumn{2}{c}{Total (with I/O)} & \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Version & $p$ & $S_p$ & $E_p$ (\%) & $S_p$ & $E_p$ (\%) & I/O (ms) \\
+\midrule
+\readrows{figures/speed.tex}
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{samepage}
+Two scaling patterns stand out in Table~\ref{tab:speed}:
+\begin{itemize}\setlength{\itemsep}{2pt}
+  \item \textbf{Diminishing returns beyond physical cores:} OpenMP scales steadily up to 8 threads ($4.83\times$ speedup, $60.32\%$ efficiency), matching the 8 physical cores of the i7-11800H. Doubling to 16 threads yields only $4.26\text{ ms}$ of additional kernel savings ($6.00\times$ speedup), dropping efficiency to $37.48\%$ as simultaneous multithreading (hyperthreading) and shared memory bandwidth limit throughput across the two full-image streaming passes.
+  \item \textbf{Single-thread baseline variance:} At $p = 1$, OpenMP shows $1.04\times$ ($103.90\%$) relative to the separate sequential executable. Because individual trial ranges overlap substantially ($85.02\text{--}125.93\text{ ms}$ for Sequential vs.\ $80.85\text{--}107.15\text{ ms}$ for 1-thread OpenMP), this reflects normal run-to-run timing variance rather than superlinear speedup.
+\end{itemize}
+\end{samepage}
+
+\subsection{MPI Communication Overhead Analysis}
+
+To identify why MPI peaked at $1.84\times$ processing speedup on $8000 \times 8000$ (and slowed down at $p = 16$), we timed each MPI phase on rank~0 separately. Figure~\ref{fig:mpi} and Table~\ref{tab:phases} present the breakdown.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{figures/mpi.pdf}
+\caption{MPI rank~0 breakdown on the $8000 \times 8000$ image: local computation vs.\ collective communication.}
+\label{fig:mpi}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{MPI phase medians (ms) on the $8000 \times 8000$ image. \texttt{Comm.} is the median sum of the four collective calls per trial.}
+\label{tab:phases}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrrrr@{}}
+\toprule
+$p$ & Local & Bcast & Scatterv & Allreduce & Gatherv & Comm. & Processing \\
+\midrule
+\readrows{figures/phases.tex}
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Although the global histogram reduction (\texttt{MPI\_Allreduce}) is a synchronization point, it transfers only $256 \times 8 = 2{,}048\text{ bytes}$ and takes just $0.056\text{ ms}$ at 8 processes. By contrast, scattering and gathering the $64\text{ MB}$ image dominates MPI execution: at $p = 8$, rank~0 keeps $8\text{ million}$ pixels and must transfer $56\text{ million}$ pixels out via \texttt{MPI\_Scatterv} ($20.478\text{ ms}$) and back via \texttt{MPI\_Gatherv} ($17.584\text{ ms}$).
+
+Moving from $p = 8$ to $p = 16$ cuts rank~0's local computation from $18.309\text{ ms}$ to $11.549\text{ ms}$, but total collective overhead increases from $38.551\text{ ms}$ to $48.724\text{ ms}$, resulting in a net slowdown ($57.184\text{ ms} \to 60.488\text{ ms}$). On the smallest image ($256 \times 256$), 16 MPI processes exhibited substantial scheduling jitter ($4.613\text{ ms}$ median, ranging from $0.982$ to $7.998\text{ ms}$), as any delayed process stalls all peers waiting in a collective barrier.
+
+\subsection{OpenMP Scheduling and I/O Bottleneck}
+
+Because histogram counting and remapping perform uniform work per pixel, static contiguous block scheduling is the natural default. We also evaluated \texttt{schedule(dynamic, 4096)} at 8 threads for the counting and remapping loops (keeping the 256-bin merge static).
+
+\begin{table}[H]
+\centering
+\caption{OpenMP processing time (ms) at 8 threads: static vs.\ \texttt{dynamic,4096} scheduling.}
+\label{tab:schedules}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Schedule & \sizes \\
+\midrule
+\readrows{figures/schedules.tex}
+\bottomrule
+\end{tabular*}
+\end{table}
+
+As shown in Table~\ref{tab:schedules}, dynamic scheduling was slightly faster on the three intermediate sizes (where threads finishing early can absorb OS-induced imbalance), but incurred higher synchronization and cache-locality overhead on the $8000 \times 8000$ image ($35.6165\text{ ms}$ vs.\ $21.8145\text{ ms}$ for static, including one $216.695\text{ ms}$ outlier). Static scheduling therefore provides the more reliable choice for large workloads.
+
+Finally, looking at end-to-end runtime (Table~\ref{tab:total} and Figure~\ref{fig:spread}), Amdahl's law limits total speedup because file reading and writing remain serial on a single disk. While processing times across all 9 trials were tightly clustered and decreased monotonically with thread count, file write times fluctuated considerably due to OS page-cache flushing and background disk activity, jumping from a median of $74.92\text{ ms}$ at 8 threads to $189.85\text{ ms}$ at 16 threads. As a result, 8 OpenMP threads achieved the fastest total time ($144.54\text{ ms}$) even though 16 threads had the fastest processing kernel ($17.56\text{ ms}$).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.84\linewidth]{figures/spread.pdf}
+\caption{Distribution of all nine static OpenMP trials per thread count on the $8000 \times 8000$ image (horizontal bars denote medians).}
+\label{fig:spread}
+\end{figure}
+
+% ==================== SECTION 6 ====================
+\clearpage
+\section{Conclusion}
+
+We implemented and evaluated Sequential, OpenMP, and MPI versions of grayscale histogram equalization supporting arbitrary image dimensions and dynamic worker counts. All implementations were verified across five distinct image datasets (nine total resolutions from $256 \times 256$ to $8000 \times 8000$, including RGB PNG input and uneven-row images), five worker counts ($p = 1, 2, 4, 8, 16$), edge cases, and the $4 \times 4$ project handout matrix, passing all 124 byte-for-byte verification checks across 936 timed trials.
+
+Key findings from our multi-dataset and multi-worker comparison:
+\begin{itemize}\setlength{\itemsep}{3pt}
+  \item \textbf{OpenMP (Shared Memory)} delivered the strongest and most consistent scaling across every dataset on a single multicore host, achieving processing speedups of \textbf{2.86$\times$} on Moon ($512^2$, 8T), \textbf{1.76$\times$} on Astronaut ($512^2$, 4T), \textbf{4.56$\times$} on Hubble ($2048 \times 1785$, 16T), \textbf{5.10$\times$} on Coffee ($4096 \times 2731$, 16T), and \textbf{6.00$\times$} on Camera ($8000^2$, 16T, $17.56\text{ ms}$ vs.\ $105.28\text{ ms}$ sequential). Cache-aligned thread-local histograms eliminated contention even on heavily skewed datasets such as Moon and Hubble. For end-to-end runtime on the largest $8000 \times 8000$ image, 8 threads gave the best total time ($144.54\text{ ms}$ vs.\ $236.50\text{ ms}$ sequential, $1.64\times$).
+  \item \textbf{MPI (Distributed Memory)} achieved peak processing speedups of \textbf{1.83$\times$} on Hubble (4P), \textbf{1.78$\times$} on Coffee (16P), and \textbf{1.84$\times$} on Camera $8000^2$ (8P, $57.18\text{ ms}$ kernel and $154.72\text{ ms}$ total), while offering little benefit on small $512 \times 512$ datasets where collective latency exceeds local work. Phase profiling on $8000 \times 8000$ confirmed that the 2~KiB global \texttt{MPI\_Allreduce} is negligible ($0.056\text{ ms}$), whereas distributing and gathering 56~million pixels via \texttt{MPI\_Scatterv} and \texttt{MPI\_Gatherv} ($38.55\text{ ms}$ combined) limits scalability on a single host.
+  \item \textbf{Practical takeaway:} For single-node multicore systems where images fit in shared memory, OpenMP with static scheduling matching the physical core count provides the best balance of speedup, efficiency, and consistency across diverse datasets. Extending MPI to multi-node clusters would benefit most from parallel distributed I/O (\texttt{MPI-IO}) so each rank reads and writes its own rows directly without routing the full image through rank~0.
+\end{itemize}
+
+\end{document}
